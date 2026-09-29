@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TexWaller AI Connector",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Connect TexWaller to supported AI providers in a simple, guided way.",
   "homepage_url": "https://texwaller.com",
   "browser_specific_settings": {
@@ -33,6 +33,9 @@
     "https://auth.openai.com/*",
     "http://127.0.0.1/*",
     "https://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "https://www.overleaf.com/*"
   ],
   "content_scripts": [
     {

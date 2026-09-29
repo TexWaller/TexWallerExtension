@@ -1,8 +1,11 @@
 (() => {
-  if (globalThis.__texWallerAiConnectorContentLoaded) {
+  // After the extension is reloaded or updated, the copy injected earlier stays in the
+  // page with an invalidated context: replace it instead of skipping this injection.
+  const previousInstance = globalThis.__texWallerAiConnectorContent;
+  if (previousInstance?.isAlive()) {
     return;
   }
-  globalThis.__texWallerAiConnectorContentLoaded = true;
+  previousInstance?.dispose();
 
   const APP_SOURCE = "texwaller";
   const EXTENSION_SOURCE = "texwaller-chatgpt-extension";
@@ -10,13 +13,34 @@
   const PONG_TYPE = "TEXWALLER_CHATGPT_EXTENSION_PONG";
   const OAUTH_START_TYPE = "TEXWALLER_CHATGPT_OAUTH_START";
   const OAUTH_COMPLETE_TYPE = "TEXWALLER_CHATGPT_OAUTH_COMPLETE";
+  const RESPONSE_TYPE = "TEXWALLER_EXTENSION_RESPONSE";
+  const OVERLEAF_LOGIN_COMPLETE_TYPE = "TEXWALLER_OVERLEAF_LOGIN_COMPLETE";
+  const RELAYED_REQUEST_TYPES = new Set([
+    "TEXWALLER_OVERLEAF_LIST_PROJECTS",
+    "TEXWALLER_OVERLEAF_DOWNLOAD_START",
+    "TEXWALLER_OVERLEAF_DOWNLOAD_CHUNK",
+    "TEXWALLER_OVERLEAF_DOWNLOAD_RELEASE",
+    "TEXWALLER_OVERLEAF_REQUEST_PERMISSION",
+    "TEXWALLER_OVERLEAF_START_LOGIN",
+  ]);
+  const CAPABILITIES = ["chatgpt-oauth", "overleaf-import"];
   const extensionApi = globalThis.browser ?? globalThis.chrome;
 
   const PRODUCTION_ORIGINS = new Set(["https://texwaller.com", "https://www.texwaller.com"]);
   const LOCALHOST_ORIGIN_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
-  window.addEventListener("message", (event) => {
+  globalThis.__texWallerAiConnectorContent = { isAlive: isExtensionContextAlive, dispose };
+
+  window.addEventListener("message", handleWindowMessage);
+
+  function handleWindowMessage(event) {
     if (event.source !== window || !isAllowedOrigin(event.origin)) {
+      return;
+    }
+
+    // An orphaned copy must stay silent, or its errors would answer before the live copy does.
+    if (!isExtensionContextAlive()) {
+      dispose();
       return;
     }
 
@@ -31,9 +55,19 @@
           source: EXTENSION_SOURCE,
           type: PONG_TYPE,
           version: extensionApi.runtime.getManifest().version,
+          capabilities: CAPABILITIES,
         },
         event.origin,
       );
+      return;
+    }
+
+    if (RELAYED_REQUEST_TYPES.has(data.type)) {
+      if (typeof data.requestId !== "string") {
+        return;
+      }
+
+      relayRequest(data, event.origin);
       return;
     }
 
@@ -51,9 +85,15 @@
         })
         .catch(() => {});
     }
-  });
+  }
 
   extensionApi.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === OVERLEAF_LOGIN_COMPLETE_TYPE) {
+      window.postMessage({ source: EXTENSION_SOURCE, type: OVERLEAF_LOGIN_COMPLETE_TYPE }, window.location.origin);
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (message?.type !== OAUTH_COMPLETE_TYPE || typeof message.redirectUrl !== "string") {
       return false;
     }
@@ -69,6 +109,49 @@
     sendResponse({ ok: true });
     return false;
   });
+
+  async function relayRequest(data, origin) {
+    let response;
+    try {
+      response = await extensionApi.runtime.sendMessage({
+        type: data.type,
+        source: APP_SOURCE,
+        payload: data.payload ?? null,
+      });
+    } catch (error) {
+      if (!isExtensionContextAlive()) {
+        // The extension was reloaded meanwhile; the freshly injected copy answers instead.
+        dispose();
+        return;
+      }
+      response = { ok: false, error: error.message, code: "extension_unavailable" };
+    }
+
+    window.postMessage(
+      {
+        source: EXTENSION_SOURCE,
+        type: RESPONSE_TYPE,
+        requestId: data.requestId,
+        ok: Boolean(response?.ok),
+        result: response?.result ?? null,
+        error: response?.error ?? null,
+        code: response?.code ?? null,
+      },
+      origin,
+    );
+  }
+
+  function isExtensionContextAlive() {
+    try {
+      return Boolean(extensionApi.runtime?.id);
+    } catch {
+      return false;
+    }
+  }
+
+  function dispose() {
+    window.removeEventListener("message", handleWindowMessage);
+  }
 
   function isAllowedOrigin(origin) {
     return PRODUCTION_ORIGINS.has(origin) || LOCALHOST_ORIGIN_PATTERN.test(origin);

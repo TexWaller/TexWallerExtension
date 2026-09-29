@@ -12,7 +12,8 @@ mkdir -p "$BUILD_DIR/chrome" "$BUILD_DIR/firefox"
 copy_common_files() {
   local target="$1"
   mkdir -p "$target/src" "$target/icons"
-  cp "$ROOT_DIR/src/"*.js "$target/src/"
+  cp -R "$ROOT_DIR/src/." "$target/src/"
+  find "$target/src" -name ".DS_Store" -delete
   cp "$ROOT_DIR/icons/"*.png "$target/icons/"
 }
 

@@ -20,4 +20,16 @@ export const CONFIG = Object.freeze({
 
     // Reject stale redirects even if a matching state value appears later.
     flowTtlMs: 10 * 60 * 1000,
+
+    // Overleaf instance used by "Import from Overleaf" with the user's existing session.
+    overleafOrigin: "https://www.overleaf.com",
+
+    // Downloaded project zips are handed to the app in chunks of this size (Chrome caps messages at 64MB).
+    overleafChunkBytes: 4 * 1024 * 1024,
+
+    // Forget an Overleaf login tab opened by TexWaller if it is still open after this long.
+    overleafLoginTtlMs: 15 * 60 * 1000,
+
+    // Drop downloaded zips the app never finished reading.
+    overleafTransferTtlMs: 5 * 60 * 1000,
 });

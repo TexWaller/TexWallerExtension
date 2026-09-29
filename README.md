@@ -14,7 +14,7 @@ L'estensione intercetta solo redirect OAuth locali validi, verifica che apparten
 6. Se il redirect è valido, invia l'URL completo a TexWaller con `TEXWALLER_CHATGPT_OAUTH_COMPLETE`.
 7. La tab del redirect viene chiusa e TexWaller torna in primo piano.
 
-L'estensione non scambia token, non salva credenziali e non usa la clipboard.
+L'estensione non scambia token, non salva credenziali e non usa la clipboard. Per l'import da Overleaf vedi la sezione dedicata.
 
 ## Sicurezza
 
@@ -68,6 +68,70 @@ Quando il redirect locale è valido, TexWaller riceve:
   redirectUrl: "http://localhost:..."
 }
 ```
+
+## Importa da Overleaf
+
+TexWaller può leggere i progetti Overleaf dell'utente usando la sessione già aperta su `www.overleaf.com` nel browser. L'estensione non legge i cookie: le richieste partono dal background con `credentials: "include"` grazie al permesso host su Overleaf.
+
+Il permesso su `https://www.overleaf.com/*` è in `optional_host_permissions`, quindi l'aggiornamento non disattiva l'estensione in Chrome e il permesso viene chiesto solo al primo import:
+
+1. finché il permesso manca, ogni richiesta Overleaf risponde con `code: "overleaf_permission_missing"`;
+2. TexWaller mostra "Consenti accesso a Overleaf" e invia `TEXWALLER_OVERLEAF_REQUEST_PERMISSION`;
+3. il background apre `src/overleaf-permission.html` in una piccola finestra popup: il browser mostra la richiesta di permesso solo dopo un click in una pagina dell'estensione;
+4. dopo la scelta la finestra si chiude, la tab TexWaller torna in primo piano e l'app riprova da sola.
+
+Il permesso si può revocare in qualsiasi momento dalle impostazioni delle estensioni del browser.
+
+## Traduzioni
+
+Le stringhe delle pagine dell'estensione seguono lo stesso sistema di TexWallerApp (`src/i18n`):
+
+- `src/i18n/locales/en.js` definisce tutte le chiavi, piatte e con il punto (`"overleafPermission.title"`); `it.js` e le altre lingue possono essere parziali;
+- `t(key, values)` interpola i segnaposto `{nome}` e ricade sull'inglese, poi sulla chiave;
+- nelle pagine HTML gli elementi hanno `data-i18n="<chiave>"` e lo script li riempie con `t()`;
+- la lingua è quella scelta in TexWaller, passata come `locale` in `TEXWALLER_OVERLEAF_REQUEST_PERMISSION` (l'estensione non può leggere il localStorage dell'app); se manca o non è supportata si usano le lingue del browser, poi l'inglese.
+
+Per aggiungere una lingua crea `src/i18n/locales/<codice>.js` e registrala in `languageFiles` in `src/i18n/index.js`.
+
+Se l'utente non ha una sessione Overleaf (`code: "overleaf_not_authenticated"`), TexWaller invia `TEXWALLER_OVERLEAF_START_LOGIN`:
+
+1. il background apre `https://www.overleaf.com/login?redir=/project` in una nuova tab e ricorda la coppia tab di login / tab TexWaller in `storage.session`;
+2. quando quella tab arriva sulla dashboard (`/project…`, anche dopo un login SSO), la chiude e riporta in primo piano la tab TexWaller;
+3. la tab TexWaller riceve `{ source: "texwaller-chatgpt-extension", type: "TEXWALLER_OVERLEAF_LOGIN_COMPLETE" }` e ricarica l'elenco dei progetti.
+
+Le tab di login non completate vengono dimenticate dopo `overleafLoginTtlMs` o quando una delle due tab viene chiusa.
+
+Il PONG contiene `capabilities: ["chatgpt-oauth", "overleaf-import"]`, così l'app sa se l'estensione installata supporta l'import.
+
+Le richieste passano dal content script con un `requestId`:
+
+```js
+window.postMessage({
+  source: "texwaller",
+  type: "TEXWALLER_OVERLEAF_LIST_PROJECTS", // oppure _DOWNLOAD_START, _DOWNLOAD_CHUNK, _DOWNLOAD_RELEASE, _REQUEST_PERMISSION, _START_LOGIN
+  requestId,
+  payload, // { projectId } | { transferId, index } | { transferId }
+});
+```
+
+e la risposta arriva come:
+
+```js
+{
+  source: "texwaller-chatgpt-extension",
+  type: "TEXWALLER_EXTENSION_RESPONSE",
+  requestId,
+  ok,
+  result,
+  error,
+  code, // es. "overleaf_not_authenticated", "overleaf_permission_missing"
+}
+```
+
+- `TEXWALLER_OVERLEAF_LIST_PROJECTS` legge la dashboard `/project` (meta `ol-prefetchedProjectsBlob` e `ol-tags`) e, se la lista è paginata, `POST /api/project`. Restituisce `{ projects: [{ id, name, lastUpdated, accessLevel, archived, trashed, ownerName, tags: [{ id, name, color }] }] }`.
+- `TEXWALLER_OVERLEAF_DOWNLOAD_START` scarica `/project/<id>/download/zip` e restituisce `{ transferId, size, chunkCount, fileName }`.
+- `TEXWALLER_OVERLEAF_DOWNLOAD_CHUNK` restituisce `{ data (base64), isLast }`. Chrome limita i messaggi a 64MB, quindi lo zip viene passato a pezzi da `overleafChunkBytes`.
+- Gli zip restano solo in memoria nel background e scadono dopo `overleafTransferTtlMs`.
 
 ## Configurazione
 

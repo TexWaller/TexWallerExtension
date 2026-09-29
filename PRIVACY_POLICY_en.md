@@ -1,6 +1,6 @@
 # Privacy Policy for TexWaller AI Connector
 
-Last updated: July 1, 2026
+Last updated: September 28, 2026
 
 This Privacy Policy describes how TexWaller handles user data in the "TexWaller AI Connector" browser extension for Chrome, Firefox, Safari, and compatible browsers.
 
@@ -14,11 +14,13 @@ Website: https://texwaller.com
 
 ## 2. Purpose of the Extension
 
-The extension is intended solely to help TexWaller complete an OAuth login flow with supported external AI providers.
+The extension is intended solely to help TexWaller complete an OAuth login flow with supported external AI providers and, when the user asks for it, to import the user's own projects from Overleaf.
 
 The extension detects a valid OAuth flow started from TexWaller, captures the final local redirect URL, sends that redirect URL back to the original TexWaller tab, closes the redirect tab, and returns focus to TexWaller.
 
-The extension is not affiliated with, sponsored by, endorsed by, or operated by OpenAI, unless expressly stated otherwise. OpenAI services are provided by OpenAI, and their use is subject to OpenAI's own terms and privacy policy.
+When the user starts "Import from Overleaf" in TexWaller, the extension sends requests to www.overleaf.com from the user's browser, using the Overleaf session the user already has in that browser. It reads the list of the user's projects with their tags and, only for the projects the user selects, downloads the project zip. This data is handed to the TexWaller tab that asked for it, which creates the imported projects in the user's TexWaller account. The extension never reads or transmits the Overleaf session cookie itself, and it does not contact Overleaf unless the user opens the import.
+
+The extension is not affiliated with, sponsored by, endorsed by, or operated by OpenAI or Overleaf, unless expressly stated otherwise. OpenAI services are provided by OpenAI, and their use is subject to OpenAI's own terms and privacy policy.
 
 ## 3. Data Collected by the Extension
 
@@ -29,7 +31,7 @@ In particular, the extension does not collect:
 - OpenAI or AI provider login credentials;
 - passwords;
 - session tokens;
-- authentication cookies;
+- authentication cookies (Overleaf requests are made by the browser with the user's existing session, which the extension never reads);
 - contents of AI conversations;
 - prompts or messages entered by the user;
 - browsing history;
@@ -45,6 +47,8 @@ The extension temporarily stores technical OAuth flow state locally in the brows
 
 This data remains on the user's device and is not transmitted to servers operated by TexWaller.
 
+Overleaf project zips downloaded for an import are kept only in the extension's memory until the TexWaller tab has read them, and for at most five minutes. They are never written to extension storage.
+
 Temporary OAuth flow data expires automatically after a short time and can also be deleted by removing the extension or clearing the extension's data in the browser settings.
 
 ## 5. Browser Permissions
@@ -57,7 +61,8 @@ The extension uses permissions such as:
 - `scripting`, to make the TexWaller content script available in already-open TexWaller tabs after installation, update, or browser startup;
 - `tabs`, to identify, close, and focus the tabs involved in the OAuth flow;
 - `webNavigation`, to detect relevant OAuth navigation and redirect events;
-- host permissions for TexWaller pages, OpenAI authentication pages, and local redirect hosts required by the OAuth flow.
+- host permissions for TexWaller pages, OpenAI authentication pages, and local redirect hosts required by the OAuth flow;
+- an optional host permission for www.overleaf.com, requested only the first time the user starts an import from TexWaller and used only to list and download the user's Overleaf projects. The user can decline it, or revoke it at any time from the browser's extension settings.
 
 These permissions are not used to monitor the user's browsing activity or to collect unnecessary data.
 
@@ -75,7 +80,7 @@ The extension does not sell personal data and does not use user data for persona
 
 ## 8. Security
 
-The extension is designed to minimize data processing. It does not store credentials, passwords, provider cookies, tokens, prompts, or the contents of AI conversations.
+The extension is designed to minimize data processing. It does not store credentials, passwords, provider cookies, tokens, prompts, or the contents of AI conversations. Overleaf project contents pass through the extension only in memory, on their way to the TexWaller tab that requested them.
 
 Any communications with external services, if introduced in future versions, will be described in this Privacy Policy.
 

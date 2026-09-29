@@ -1,8 +1,27 @@
 import { CONFIG } from "./config.js";
+import {
+  forgetOverleafLoginsForTab,
+  listOverleafProjects,
+  readOverleafDownloadChunk,
+  releaseOverleafDownload,
+  requestOverleafPermission,
+  startOverleafDownload,
+  startOverleafLogin,
+  takeCompletedOverleafLogin,
+} from "./overleaf.js";
 
 const STORAGE_KEY = "pendingOpenAiOAuthFlows";
 const OAUTH_START_TYPE = "TEXWALLER_CHATGPT_OAUTH_START";
 const OAUTH_COMPLETE_TYPE = "TEXWALLER_CHATGPT_OAUTH_COMPLETE";
+const OVERLEAF_LOGIN_COMPLETE_TYPE = "TEXWALLER_OVERLEAF_LOGIN_COMPLETE";
+const OVERLEAF_HANDLERS = {
+  TEXWALLER_OVERLEAF_LIST_PROJECTS: () => listOverleafProjects(),
+  TEXWALLER_OVERLEAF_DOWNLOAD_START: (payload) => startOverleafDownload(payload?.projectId),
+  TEXWALLER_OVERLEAF_DOWNLOAD_CHUNK: (payload) => readOverleafDownloadChunk(payload?.transferId, payload?.index),
+  TEXWALLER_OVERLEAF_DOWNLOAD_RELEASE: (payload) => releaseOverleafDownload(payload?.transferId),
+  TEXWALLER_OVERLEAF_REQUEST_PERMISSION: (payload, sender) => requestOverleafPermission(sender.tab.id, payload?.locale),
+  TEXWALLER_OVERLEAF_START_LOGIN: (_payload, sender) => startOverleafLogin(sender.tab.id),
+};
 const extensionApi = globalThis.browser ?? globalThis.chrome;
 const flowStorage = extensionApi.storage.session ?? extensionApi.storage.local;
 
@@ -17,6 +36,18 @@ extensionApi.runtime.onStartup?.addListener(() => {
 });
 
 extensionApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const overleafHandler = Object.hasOwn(OVERLEAF_HANDLERS, message?.type) ? OVERLEAF_HANDLERS[message.type] : null;
+  if (overleafHandler) {
+    handleOverleafMessage(overleafHandler, message, sender)
+      .then((result) => sendResponse({ ok: true, result }))
+      .catch((error) => {
+        debug("Overleaf request failed", { type: message.type, error: error.message });
+        sendResponse({ ok: false, error: error.message, code: error.code ?? "overleaf_request_failed" });
+      });
+
+    return true;
+  }
+
   if (message?.type !== OAUTH_START_TYPE) {
     return false;
   }
@@ -130,8 +161,29 @@ extensionApi.webNavigation.onBeforeNavigate.addListener(async (details) => {
   await focusTab(flow.appTabId);
 });
 
+extensionApi.webNavigation.onCommitted.addListener(async (details) => {
+  if (!isTopLevel(details)) {
+    return;
+  }
+
+  const appTabId = await takeCompletedOverleafLogin(details.tabId, details.url);
+  if (appTabId === null) {
+    return;
+  }
+
+  await closeTab(details.tabId);
+  await focusTab(appTabId);
+  try {
+    await extensionApi.tabs.sendMessage(appTabId, { type: OVERLEAF_LOGIN_COMPLETE_TYPE });
+  } catch (error) {
+    // TexWaller also reloads the list when its tab regains focus.
+    debug("Overleaf login completion not delivered", { appTabId, error: error.message });
+  }
+});
+
 extensionApi.tabs.onRemoved.addListener(async (tabId) => {
   await removeFlowsForTab(tabId);
+  await forgetOverleafLoginsForTab(tabId);
 });
 
 function isTopLevel(details) {
@@ -179,6 +231,14 @@ async function handleOAuthStartMessage(message, sender) {
     appTabId: sender.tab.id,
     initiatedByTexWaller: true,
   });
+}
+
+async function handleOverleafMessage(handler, message, sender) {
+  if (!sender.tab?.id || !isAllowedAppUrl(parseUrl(sender.url)) || message.source !== "texwaller") {
+    throw new Error("message sender is not an allowed TexWaller page");
+  }
+
+  return handler(message.payload, sender);
 }
 
 async function injectContentScriptsIntoAppTabs() {
