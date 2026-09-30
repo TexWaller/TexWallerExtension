@@ -1,11 +1,12 @@
 export const CONFIG = Object.freeze({
     // Exact production origins and local development origins allowed to start flows.
-    appOrigins: ["https://texwaller.com", "https://www.texwaller.com", "http://localhost:5173"],
+    appOrigins: ["https://texwaller.com", "https://www.texwaller.com", "https://dev.texwaller.com", "http://localhost:5173"],
 
     // Tab URL patterns where the content script must be present.
     appContentScriptMatches: [
         "https://texwaller.com/*",
         "https://www.texwaller.com/*",
+        "https://dev.texwaller.com/*",
         "http://localhost/*",
         "https://localhost/*",
         "http://127.0.0.1/*",

@@ -30,6 +30,7 @@
     "https://localhost/*",
     "https://texwaller.com/*",
     "https://www.texwaller.com/*",
+    "https://dev.texwaller.com/*",
     "https://auth.openai.com/*",
     "http://127.0.0.1/*",
     "https://127.0.0.1/*"
@@ -42,6 +43,7 @@
       "matches": [
         "https://texwaller.com/*",
         "https://www.texwaller.com/*",
+        "https://dev.texwaller.com/*",
         "http://localhost/*",
         "https://localhost/*",
         "http://127.0.0.1/*",

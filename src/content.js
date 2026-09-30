@@ -26,7 +26,7 @@
   const CAPABILITIES = ["chatgpt-oauth", "overleaf-import"];
   const extensionApi = globalThis.browser ?? globalThis.chrome;
 
-  const PRODUCTION_ORIGINS = new Set(["https://texwaller.com", "https://www.texwaller.com"]);
+  const PRODUCTION_ORIGINS = new Set(["https://texwaller.com", "https://www.texwaller.com", "https://dev.texwaller.com"]);
   const LOCALHOST_ORIGIN_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
   globalThis.__texWallerAiConnectorContent = { isAlive: isExtensionContextAlive, dispose };

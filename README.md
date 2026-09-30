@@ -139,7 +139,7 @@ La configurazione principale è in `src/config.js`:
 
 ```js
 export const CONFIG = Object.freeze({
-  appOrigins: ["https://texwaller.com", "https://www.texwaller.com", "http://localhost:5173"],
+  appOrigins: ["https://texwaller.com", "https://www.texwaller.com", "https://dev.texwaller.com", "http://localhost:5173"],
   authOrigins: ["https://auth.openai.com"],
   redirectHosts: ["localhost", "127.0.0.1"],
   flowTtlMs: 10 * 60 * 1000,
