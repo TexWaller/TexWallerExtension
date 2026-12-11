@@ -56,6 +56,9 @@
           type: PONG_TYPE,
           version: extensionApi.runtime.getManifest().version,
           capabilities: CAPABILITIES,
+          // Several installations (e.g. a store build and an unpacked one) can share a
+          // profile; the app picks one and addresses its requests to this id.
+          extensionId: extensionApi.runtime.id,
         },
         event.origin,
       );
@@ -64,6 +67,12 @@
 
     if (RELAYED_REQUEST_TYPES.has(data.type)) {
       if (typeof data.requestId !== "string") {
+        return;
+      }
+
+      // A request meant for another installation must not be answered here: a second
+      // answer for the same requestId (e.g. "unknown download") would reach the app too.
+      if (typeof data.targetExtensionId === "string" && data.targetExtensionId !== extensionApi.runtime.id) {
         return;
       }
 
@@ -132,6 +141,7 @@
         source: EXTENSION_SOURCE,
         type: RESPONSE_TYPE,
         requestId: data.requestId,
+        extensionId: extensionApi.runtime.id,
         ok: Boolean(response?.ok),
         result: response?.result ?? null,
         error: response?.error ?? null,

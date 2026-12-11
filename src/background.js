@@ -27,7 +27,16 @@ const flowStorage = extensionApi.storage.session ?? extensionApi.storage.local;
 
 scheduleContentScriptInjection();
 
-extensionApi.runtime.onInstalled.addListener(() => {
+extensionApi.runtime.onInstalled.addListener((details) => {
+  scheduleContentScriptInjection();
+  if (details?.reason === "install") {
+    openSiteAccessPageIfNeeded();
+  }
+});
+
+// Safari grants website access after the installation, one site at a time: reach the
+// TexWaller tabs that were already open as soon as it is allowed.
+extensionApi.permissions?.onAdded?.addListener(() => {
   scheduleContentScriptInjection();
 });
 
@@ -106,7 +115,8 @@ extensionApi.webNavigation.onCommitted.addListener(async (details) => {
   });
 });
 
-extensionApi.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
+// Safari has no onCreatedNavigationTarget: there the flow is known from TEXWALLER_CHATGPT_OAUTH_START.
+extensionApi.webNavigation.onCreatedNavigationTarget?.addListener(async (details) => {
   if (details.sourceTabId < 0 || details.sourceFrameId !== 0) {
     return;
   }
@@ -262,6 +272,21 @@ async function injectContentScript(tabId) {
     });
   } catch (error) {
     debug("Content script injection skipped", { tabId, error: error.message });
+  }
+}
+
+async function openSiteAccessPageIfNeeded() {
+  // Chrome and Firefox grant the manifest's host permissions on installation; Safari
+  // leaves them to the user, and nothing works until they are allowed.
+  try {
+    const origins = extensionApi.runtime.getManifest().host_permissions ?? [];
+    if (await extensionApi.permissions.contains({ origins })) {
+      return;
+    }
+
+    await extensionApi.tabs.create({ url: extensionApi.runtime.getURL("src/site-access.html") });
+  } catch (error) {
+    debug("Site access page not opened", { error: error.message });
   }
 }
 

@@ -7,7 +7,7 @@ BUILD_DIR="$DIST_DIR/build"
 VERSION="$(python3 -c 'import json, pathlib; print(json.loads(pathlib.Path(__import__("sys").argv[1]).read_text())["version"])' "$ROOT_DIR/manifest.json")"
 
 rm -rf "$DIST_DIR"
-mkdir -p "$BUILD_DIR/chrome" "$BUILD_DIR/firefox"
+mkdir -p "$BUILD_DIR/chrome" "$BUILD_DIR/firefox" "$BUILD_DIR/safari"
 
 copy_common_files() {
   local target="$1"
@@ -23,6 +23,10 @@ cp "$ROOT_DIR/manifest.json" "$BUILD_DIR/chrome/manifest.json"
 copy_common_files "$BUILD_DIR/firefox"
 cp "$ROOT_DIR/manifest.firefox.json" "$BUILD_DIR/firefox/manifest.json"
 
+# Safari has no zip to upload: scripts/build-safari-app.sh wraps this folder in a macOS app.
+copy_common_files "$BUILD_DIR/safari"
+cp "$ROOT_DIR/manifest.safari.json" "$BUILD_DIR/safari/manifest.json"
+
 (
   cd "$BUILD_DIR/chrome"
   zip -qr "$DIST_DIR/texwaller-ai-connector-chrome-v$VERSION.zip" .
@@ -34,3 +38,4 @@ cp "$ROOT_DIR/manifest.firefox.json" "$BUILD_DIR/firefox/manifest.json"
 )
 
 echo "Created release packages in $DIST_DIR"
+echo "Safari extension folder: $BUILD_DIR/safari"

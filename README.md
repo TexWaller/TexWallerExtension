@@ -101,7 +101,9 @@ Se l'utente non ha una sessione Overleaf (`code: "overleaf_not_authenticated"`),
 
 Le tab di login non completate vengono dimenticate dopo `overleafLoginTtlMs` o quando una delle due tab viene chiusa.
 
-Il PONG contiene `capabilities: ["chatgpt-oauth", "overleaf-import"]`, così l'app sa se l'estensione installata supporta l'import.
+Il PONG contiene `capabilities: ["chatgpt-oauth", "overleaf-import"]`, così l'app sa se l'estensione installata supporta l'import, e `extensionId` (l'id dell'installazione).
+
+Nello stesso profilo possono esserci più installazioni (ad esempio quella dello store e una caricata da `dist/` durante lo sviluppo): ognuna risponde al PING. L'app ne sceglie una e mette il suo id in `targetExtensionId` di ogni richiesta; le altre installazioni la ignorano. Senza questo, la stessa richiesta riceve più risposte e, ad esempio, un `_DOWNLOAD_CHUNK` può tornare "unknown Overleaf download" dall'installazione che non ha scaricato lo zip. Le richieste senza `targetExtensionId` (app precedenti) vengono ancora servite da tutte.
 
 Le richieste passano dal content script con un `requestId`:
 
@@ -110,6 +112,7 @@ window.postMessage({
   source: "texwaller",
   type: "TEXWALLER_OVERLEAF_LIST_PROJECTS", // oppure _DOWNLOAD_START, _DOWNLOAD_CHUNK, _DOWNLOAD_RELEASE, _REQUEST_PERMISSION, _START_LOGIN
   requestId,
+  targetExtensionId, // l'extensionId ricevuto nel PONG
   payload, // { projectId } | { transferId, index } | { transferId }
 });
 ```
@@ -121,10 +124,11 @@ e la risposta arriva come:
   source: "texwaller-chatgpt-extension",
   type: "TEXWALLER_EXTENSION_RESPONSE",
   requestId,
+  extensionId,
   ok,
   result,
   error,
-  code, // es. "overleaf_not_authenticated", "overleaf_permission_missing"
+  code, // es. "overleaf_not_authenticated", "overleaf_permission_missing", "overleaf_rate_limited"
 }
 ```
 
@@ -155,7 +159,8 @@ Il codice usa `browser` quando disponibile e `chrome` come fallback, così non �
 Il repository contiene manifest separati per evitare incompatibilità tra loader desktop:
 
 1. `manifest.json` per Chrome, Edge, Brave, Opera e altri browser Chromium moderni.
-2. `manifest.firefox.json` per Firefox 142 o superiore e come base per packaging Safari desktop.
+2. `manifest.firefox.json` per Firefox 142 o superiore.
+3. `manifest.safari.json` per Safari 16.4 o superiore su macOS.
 
 Non usa `chrome.offscreen` né permessi clipboard, quindi il flusso è più semplice e più adatto a una futura distribuzione multi-browser.
 
@@ -163,9 +168,33 @@ Browser desktop previsti:
 
 1. Chrome, Edge, Brave, Opera e altri Chromium moderni.
 2. Firefox 142 o superiore.
-3. Safari desktop tramite conversione/pacchettizzazione Safari Web Extension.
+3. Safari 16.4 o superiore su macOS, come Safari Web Extension dentro un'app macOS (vedi la sezione Safari).
 
-Il manifest Chromium usa `background.service_worker`. Il manifest Firefox/Safari usa `background.scripts`, perché Firefox non supporta ancora i background service worker delle estensioni come Chrome.
+Il manifest Chromium usa `background.service_worker`. I manifest Firefox e Safari usano `background.scripts`, perché Firefox non supporta ancora i background service worker delle estensioni come Chrome e in Safari la pagina di background non persistente è più affidabile.
+
+## Safari
+
+Il codice è lo stesso di Chrome e Firefox; cambiano solo il manifest e il modo in cui l'utente concede l'accesso ai siti.
+
+- Safari non concede i permessi host all'installazione: l'utente sceglie i siti. Per questo `manifest.safari.json` aggiunge un pulsante nella barra degli strumenti (`action`) che apre `src/site-access.html`: un click su "Consenti" chiede l'accesso a tutti i siti di `host_permissions` (TexWaller, `auth.openai.com`, `localhost`). La stessa pagina si apre da sola dopo l'installazione se l'accesso manca. Finché l'accesso non è concesso, TexWaller non riceve il PONG e il redirect OAuth non viene catturato.
+- Appena l'accesso viene concesso (`permissions.onAdded`) il content script viene iniettato nelle tab TexWaller già aperte.
+- Safari non ha `webNavigation.onCreatedNavigationTarget` né `tab.openerTabId`: il flusso OAuth viene riconosciuto solo tramite `TEXWALLER_CHATGPT_OAUTH_START`, che TexWaller invia sempre.
+- L'accesso a Overleaf resta facoltativo e viene chiesto al primo import, come negli altri browser.
+- Safari non invia il cookie di sessione di Overleaf alle richieste fatte dal background dell'estensione. Per questo in Safari le richieste a Overleaf partono da una scheda `www.overleaf.com/project` aperta in secondo piano (`scripting.executeScript`), che l'estensione riusa e chiude dopo un minuto di inattività (permesso `alarms`, presente solo nel manifest Safari).
+
+Prova locale senza Xcode (Safari 18 o superiore):
+
+1. Esegui `scripts/package-release.sh`.
+2. In Safari apri Impostazioni > Avanzate e attiva "Mostra funzionalità per sviluppatori web".
+3. In Impostazioni > Sviluppatore scegli "Aggiungi estensione temporanea…" e seleziona `dist/build/safari`.
+
+App per la distribuzione (richiede Xcode completo):
+
+```bash
+scripts/build-safari-app.sh
+```
+
+La prima volta lo script crea il progetto Xcode in `safari/` con `safari-web-extension-converter` (bundle id `com.texwaller.ai-connector`, modificabile con `SAFARI_BUNDLE_ID`); le volte successive aggiorna i file dell'estensione dentro il progetto. In Xcode scegli il team in Signing & Capabilities, poi Product > Run per provarla o Product > Archive per inviarla all'App Store.
 
 ## Installazione Locale
 
@@ -183,7 +212,7 @@ Per Firefox:
 3. Seleziona Carica componente aggiuntivo temporaneo.
 4. Scegli il `manifest.json` della cartella temporanea.
 
-Per Safari desktop, usa `manifest.firefox.json` come base della Safari Web Extension e completa conversione e firma tramite Xcode.
+Per Safari vedi la sezione Safari.
 
 ## Packaging Release
 
@@ -197,6 +226,7 @@ Lo script crea:
 
 1. `dist/texwaller-ai-connector-chrome-v<version>.zip` con il manifest Chromium.
 2. `dist/texwaller-ai-connector-firefox-v<version>.zip` con `manifest.firefox.json` copiato come `manifest.json`.
+3. `dist/build/safari/` con `manifest.safari.json` copiato come `manifest.json` (per Safari non c'è uno zip: vedi la sezione Safari).
 
 Prima dell'invio agli store, verifica che la privacy policy pubblicata descriva gli stessi permessi e domini dichiarati nei manifest.
 

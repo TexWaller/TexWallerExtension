@@ -6,6 +6,22 @@ const LOGIN_STORAGE_KEY = "pendingOverleafLogins";
 const loginStorage = extensionApi.storage.session ?? extensionApi.storage.local;
 const transfers = new Map();
 
+// Safari does not send Overleaf's session cookie with requests made by the extension's
+// background, so there the requests are made from inside an Overleaf tab instead.
+const usesPageFetch = extensionApi.runtime.getURL("").startsWith("safari-web-extension:");
+const PAGE_TAB_STORAGE_KEY = "overleafPageTabId";
+const PAGE_TAB_ALARM = "closeOverleafPageTab";
+const PAGE_TAB_IDLE_MINUTES = 1;
+const PAGE_TAB_LOAD_TIMEOUT_MS = 30 * 1000;
+const PAGE_BODY_CHUNK_BYTES = 2 * 1024 * 1024;
+let pageTabPromise = null;
+
+extensionApi.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === PAGE_TAB_ALARM) {
+    closeOverleafPageTab();
+  }
+});
+
 export class OverleafError extends Error {
   constructor(code, message) {
     super(message);
@@ -94,7 +110,12 @@ export async function requestOverleafPermission(appTabId, locale) {
   if (typeof locale === "string" && /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?$/i.test(locale)) {
     url.searchParams.set("locale", locale);
   }
-  await extensionApi.windows.create({ url: url.href, type: "popup", width: 440, height: 380 });
+  try {
+    await extensionApi.windows.create({ url: url.href, type: "popup", width: 440, height: 380 });
+  } catch {
+    // Not every browser opens popup windows for extensions (Safari on some versions).
+    await extensionApi.tabs.create({ url: url.href, active: true });
+  }
 
   return { granted: false };
 }
@@ -102,7 +123,13 @@ export async function requestOverleafPermission(appTabId, locale) {
 export async function startOverleafLogin(appTabId) {
   const loginUrl = new URL("/login", CONFIG.overleafOrigin);
   loginUrl.searchParams.set("redir", "/project");
-  const loginTab = await extensionApi.tabs.create({ url: loginUrl.href, openerTabId: appTabId, active: true });
+  let loginTab;
+  try {
+    loginTab = await extensionApi.tabs.create({ url: loginUrl.href, openerTabId: appTabId, active: true });
+  } catch {
+    // Safari does not know openerTabId.
+    loginTab = await extensionApi.tabs.create({ url: loginUrl.href, active: true });
+  }
 
   const now = Date.now();
   const logins = (await readFreshLogins(now)).filter((login) => login.appTabId !== appTabId);
@@ -161,18 +188,34 @@ async function hasOverleafPermission() {
 
 async function fetchOverleaf(path, init = {}) {
   let response;
+  let finalUrl;
   try {
-    response = await fetch(`${CONFIG.overleafOrigin}${path}`, {
-      credentials: "include",
-      ...init,
-    });
+    if (usesPageFetch) {
+      ({ response, finalUrl } = await fetchOverleafFromPage(path, init));
+    } else {
+      response = await fetch(`${CONFIG.overleafOrigin}${path}`, {
+        credentials: "include",
+        ...init,
+      });
+      finalUrl = parseUrl(response.url);
+    }
   } catch (error) {
     throw new OverleafError("overleaf_unreachable", error.message);
   }
 
-  const finalUrl = parseUrl(response.url);
-  if (response.status === 401 || response.status === 403 || finalUrl?.pathname.startsWith("/login")) {
+  // Overleaf sends signed-out users to /login, or to /register in a few flows.
+  const isSignInPage = ["/login", "/register"].some((page) => finalUrl?.pathname.startsWith(page));
+  if (response.status === 401 || response.status === 403 || isSignInPage) {
+    if (usesPageFetch) {
+      // Do not leave a sign-in page open in the background.
+      await closeOverleafPageTab();
+    }
     throw new OverleafError("overleaf_not_authenticated", "not signed in to Overleaf");
+  }
+
+  if (response.status === 429) {
+    // Overleaf allows 10 zip downloads per project and 30 dashboard loads per minute.
+    throw new OverleafError("overleaf_rate_limited", "Overleaf asked to slow down");
   }
 
   if (!response.ok) {
@@ -180,6 +223,159 @@ async function fetchOverleaf(path, init = {}) {
   }
 
   return response;
+}
+
+async function fetchOverleafFromPage(path, init) {
+  const tabId = await getOverleafPageTab();
+  schedulePageTabClose();
+
+  const bodyId = crypto.randomUUID();
+  const meta = await runInPage(tabId, pageStartFetch, [`${CONFIG.overleafOrigin}${path}`, init, bodyId]);
+  if (!meta || meta.error) {
+    throw new Error(meta?.error ?? "the Overleaf tab did not answer");
+  }
+
+  const bytes = new Uint8Array(meta.size);
+  for (let start = 0; start < meta.size; start += PAGE_BODY_CHUNK_BYTES) {
+    const chunk = await runInPage(tabId, pageReadBody, [bodyId, start, PAGE_BODY_CHUNK_BYTES]);
+    if (typeof chunk !== "string") {
+      throw new Error("the Overleaf tab lost the response");
+    }
+    bytes.set(decodeBase64(chunk), start);
+  }
+  schedulePageTabClose();
+
+  const headers = {};
+  if (meta.contentType) headers["content-type"] = meta.contentType;
+  if (meta.contentDisposition) headers["content-disposition"] = meta.contentDisposition;
+  // A Response cannot carry a body with these statuses.
+  const body = [204, 205, 304].includes(meta.status) ? null : bytes;
+
+  return { response: new Response(body, { status: meta.status, headers }), finalUrl: parseUrl(meta.url) };
+}
+
+// Runs inside the Overleaf tab: keep it self-contained.
+async function pageStartFetch(url, init, bodyId) {
+  try {
+    const response = await fetch(url, { credentials: "include", ...init });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    (globalThis.__texWallerOverleafBodies ??= {})[bodyId] = bytes;
+    return {
+      status: response.status,
+      url: response.url,
+      contentType: response.headers.get("content-type"),
+      contentDisposition: response.headers.get("content-disposition"),
+      size: bytes.byteLength,
+    };
+  } catch (error) {
+    return { error: String(error?.message ?? error) };
+  }
+}
+
+// Runs inside the Overleaf tab: keep it self-contained.
+function pageReadBody(bodyId, start, length) {
+  const bodies = globalThis.__texWallerOverleafBodies ?? {};
+  const bytes = bodies[bodyId];
+  if (!bytes) {
+    return null;
+  }
+
+  const chunk = bytes.subarray(start, start + length);
+  if (start + length >= bytes.byteLength) {
+    delete bodies[bodyId];
+  }
+
+  let binary = "";
+  for (let offset = 0; offset < chunk.byteLength; offset += 0x8000) {
+    binary += String.fromCharCode(...chunk.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function runInPage(tabId, func, args) {
+  const [injection] = await extensionApi.scripting.executeScript({ target: { tabId }, func, args });
+  return injection?.result;
+}
+
+function getOverleafPageTab() {
+  // Requests that start together must share one tab.
+  pageTabPromise ??= findOrOpenOverleafPageTab().finally(() => {
+    pageTabPromise = null;
+  });
+  return pageTabPromise;
+}
+
+async function findOrOpenOverleafPageTab() {
+  const stored = await loginStorage.get(PAGE_TAB_STORAGE_KEY);
+  const storedTabId = stored[PAGE_TAB_STORAGE_KEY];
+  if (Number.isInteger(storedTabId)) {
+    const tab = await getTab(storedTabId);
+    if (tab?.status === "complete" && parseUrl(tab.url)?.origin === CONFIG.overleafOrigin) {
+      return storedTabId;
+    }
+    // Closed, or taken elsewhere by the user: leave it alone and open another.
+  }
+
+  const tab = await extensionApi.tabs.create({ url: `${CONFIG.overleafOrigin}/project`, active: false });
+  await loginStorage.set({ [PAGE_TAB_STORAGE_KEY]: tab.id });
+
+  const deadline = Date.now() + PAGE_TAB_LOAD_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const current = await getTab(tab.id);
+    if (!current) {
+      break;
+    }
+    if (current.status === "complete" && parseUrl(current.url)?.origin === CONFIG.overleafOrigin) {
+      return tab.id;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  await closeOverleafPageTab();
+  throw new Error("the Overleaf tab did not load");
+}
+
+function schedulePageTabClose() {
+  if (extensionApi.alarms) {
+    // Creating the alarm again restarts its countdown.
+    extensionApi.alarms.create(PAGE_TAB_ALARM, { delayInMinutes: PAGE_TAB_IDLE_MINUTES });
+  }
+}
+
+async function closeOverleafPageTab() {
+  const stored = await loginStorage.get(PAGE_TAB_STORAGE_KEY);
+  const tabId = stored[PAGE_TAB_STORAGE_KEY];
+  if (!Number.isInteger(tabId)) {
+    return;
+  }
+
+  await loginStorage.remove(PAGE_TAB_STORAGE_KEY);
+  const tab = await getTab(tabId);
+  // Only close it while it is still on Overleaf: the user may have reused the tab.
+  if (parseUrl(tab?.url)?.origin === CONFIG.overleafOrigin) {
+    try {
+      await extensionApi.tabs.remove(tabId);
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+async function getTab(tabId) {
+  try {
+    return await extensionApi.tabs.get(tabId);
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }
 
 async function fetchAllProjects(csrfToken, totalSize) {
@@ -199,10 +395,9 @@ async function fetchAllProjects(csrfToken, totalSize) {
     });
     const data = await response.json();
     return Array.isArray(data?.projects) ? data.projects : null;
-  } catch (error) {
-    if (error.code === "overleaf_not_authenticated") {
-      throw error;
-    }
+  } catch {
+    // The dashboard already loaded, so the user is signed in: a refusal here (e.g. a
+    // CSRF check) should fall back to the prefetched list, not report a sign-out.
     return null;
   }
 }
