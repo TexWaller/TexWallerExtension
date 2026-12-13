@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title data-i18n="overleafPermission.pageTitle">TexWaller – Overleaf</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --fg: #1f2328;
+        --muted: #59636e;
+        --accent: #4f46e5;
+        --accent-fg: #ffffff;
+        --border: #d1d9e0;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #16181d;
+          --fg: #e6e8eb;
+          --muted: #9aa3ad;
+          --accent: #818cf8;
+          --accent-fg: #0b0c10;
+          --border: #30363d;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--fg);
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      img { width: 40px; height: 40px; }
+      h1 { font-size: 18px; margin: 12px 0 8px; }
+      p { margin: 0 0 12px; color: var(--muted); }
+      .actions { display: flex; gap: 8px; margin-top: 20px; }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--fg);
+        cursor: pointer;
+      }
+      button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+      #status { min-height: 1.5em; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <img src="../icons/icon-48.png" alt="" />
+    <h1 data-i18n="overleafPermission.title"></h1>
+    <p data-i18n="overleafPermission.body"></p>
+    <p data-i18n="overleafPermission.details"></p>
+    <div class="actions">
+      <button id="allow" class="primary" type="button" data-i18n="overleafPermission.allow"></button>
+      <button id="cancel" type="button" data-i18n="overleafPermission.cancel"></button>
+    </div>
+    <p id="status" role="status"></p>
+    <script src="overleaf-permission.js" type="module"></script>
+  </body>
+</html>
